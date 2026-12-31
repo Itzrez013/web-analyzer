@@ -357,5 +357,250 @@ def headers(
 
 
 
+@app.command()
+def tech(
+    host: str = typer.Argument(
+        ...,
+        help="Target website URL (e.g. https://example.com)",
+    ),
+    timeout: float = typer.Option(
+        10.0,
+        "--timeout",
+        "-t",
+        min=0.1,
+        help="Request timeout in seconds.",
+    ),
+):
+    """
+    [bold cyan]Technology Detection[/bold cyan]
+
+    Detect technologies used by a website.
+
+    Examples:
+        webanalyzer tech example.com
+        webanalyzer tech https://example.com
+        webanalyzer tech example.com --timeout 15
+    """
+
+    # Normalize URL
+    if not host.startswith(("http://", "https://")):
+        host = "https://" + host
+
+    parsed_url = urlparse(host)
+
+    if not parsed_url.hostname:
+        console.print("[bold red]Invalid URL.[/bold red]")
+        raise typer.Exit(code=1)
+
+    url = host
+
+    # Technology signatures
+    signatures = {
+        "CMS": {
+            "WordPress": [
+                r"wp-content",
+                r"wp-includes",
+                r"wordpress",
+            ],
+            "Joomla": [
+                r"joomla",
+                r"/media/system/js/",
+            ],
+            "Drupal": [
+                r"drupal",
+                r"sites/default/files",
+            ],
+        },
+
+        "Framework": {
+            "Django": [
+                r"csrfmiddlewaretoken",
+                r"__admin_media_prefix__",
+            ],
+            "Laravel": [
+                r"laravel_session",
+            ],
+            "React": [
+                r"react",
+                r"__REACT",
+            ],
+            "Vue.js": [
+                r"vue",
+                r"__VUE__",
+            ],
+            "Next.js": [
+                r"__NEXT_DATA__",
+                r"_next/static",
+            ],
+            "Nuxt.js": [
+                r"__NUXT__",
+                r"_nuxt/",
+            ],
+        },
+
+        "JavaScript Library": {
+            "jQuery": [
+                r"jquery",
+            ],
+            "Bootstrap": [
+                r"bootstrap",
+            ],
+            "Tailwind CSS": [
+                r"tailwindcss",
+            ],
+        },
+
+        "Analytics": {
+            "Google Analytics": [
+                r"google-analytics.com",
+                r"googletagmanager.com",
+                r"gtag\(",
+            ],
+            "Hotjar": [
+                r"hotjar.com",
+            ],
+        },
+    }
+
+    detected = []
+
+    console.print(
+        Panel(
+            f"[bold cyan]Target:[/bold cyan] {url}\n"
+            f"[bold cyan]Timeout:[/bold cyan] {timeout}s",
+            title="[bold white]Technology Detection[/bold white]",
+            border_style="cyan",
+        )
+    )
+
+    try:
+        with console.status(
+            "[bold cyan]Analyzing website...",
+            spinner="dots",
+        ):
+            response = requests.get(
+                url,
+                timeout=timeout,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (compatible; WebAnalyzer/1.0)"
+                },
+                allow_redirects=True,
+            )
+
+        html = response.text
+        headers = response.headers
+
+        # Search HTML and response headers
+        content = html + "\n" + str(headers)
+
+        # Detect technologies
+        for category, technologies in signatures.items():
+            for technology, patterns in technologies.items():
+                for pattern in patterns:
+                    if re.search(
+                        pattern,
+                        content,
+                        re.IGNORECASE,
+                    ):
+                        detected.append((category, technology))
+                        break
+
+        # Server detection
+        server = headers.get("Server")
+        if server:
+            detected.append(("Web Server", server))
+
+        # Programming language detection
+        powered_by = headers.get("X-Powered-By")
+        if powered_by:
+            detected.append(("Backend Technology", powered_by))
+
+        # Cloudflare detection
+        if (
+            "cloudflare" in headers.get("Server", "").lower()
+            or "cf-ray" in headers
+        ):
+            detected.append(("CDN / Proxy", "Cloudflare"))
+
+    except requests.exceptions.Timeout:
+        console.print(
+            "[bold red]Request timed out.[/bold red]"
+        )
+        raise typer.Exit(code=1)
+
+    except requests.exceptions.ConnectionError:
+        console.print(
+            "[bold red]Could not connect to the website.[/bold red]"
+        )
+        raise typer.Exit(code=1)
+
+    except requests.exceptions.RequestException as e:
+        console.print(
+            f"[bold red]Request error:[/bold red] {e}"
+        )
+        raise typer.Exit(code=1)
+
+    # Remove duplicate results
+    detected = list(dict.fromkeys(detected))
+
+    # Display results
+    table = Table(
+        title="[bold cyan]Detected Technologies[/bold cyan]",
+        box=box.ROUNDED,
+        show_lines=True,
+    )
+
+    table.add_column("#", style="dim", justify="center")
+    table.add_column("Category", style="cyan")
+    table.add_column("Technology", style="green")
+
+    if detected:
+        for index, (category, technology) in enumerate(
+            detected,
+            start=1,
+        ):
+            table.add_row(
+                str(index),
+                category,
+                technology,
+            )
+
+        console.print(
+            Panel(
+                table,
+                border_style="green",
+                subtitle="[bold green]Detection completed[/bold green]",
+            )
+        )
+
+    else:
+        console.print(
+            Panel(
+                "[yellow]No known technologies detected.[/yellow]",
+                title="[bold yellow]Detection Result[/bold yellow]",
+                border_style="yellow",
+            )
+        )
+
+    # Summary
+    summary = Table(box=box.SIMPLE)
+    summary.add_column("Metric", style="cyan")
+    summary.add_column("Value", style="white")
+
+    summary.add_row("Website", response.url)
+    summary.add_row("HTTP Status", str(response.status_code))
+    summary.add_row("Technologies Found", str(len(detected)))
+
+    console.print(
+        Panel(
+            summary,
+            title="[bold green]Scan Summary[/bold green]",
+            border_style="green",
+        )
+    )
+
+
+
+
 if __name__ == "__main__":
     app()
